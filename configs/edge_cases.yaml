@@ -1,0 +1,70 @@
+# Edge case 10개 flag와 4개 대분류
+#
+# when: 나열한 속성 조건이 모두 맞으면 flag = true (값 목록은 "그중 하나").
+#       조건에 쓰인 속성이 "undefined"이거나 없으면 flag = false.
+# 대분류: 하위 flag의 OR.
+# definitions: context_annotation_guideline.pdf (Heidecker et al., ITSC 2023) Table I 참고용. 프롬프트는 configs/prompts.yaml만 사용.
+
+undefined_value: undefined
+
+categories:
+  environmental_shift:          # A1
+    code: A1
+    flags: [rain, snow, fog, slushy_or_snowy_road, dark, tunnel]
+  exposure_anomaly:             # A2
+    code: A2
+    flags: [sun_glare, tunnel_exposure]
+  windshield_contamination:     # A3
+    code: A3
+    flags: [windshield_contamination]
+  construction_zone:            # A4
+    code: A4
+    flags: [construction_zone]
+
+flags:
+  rain:
+    when: {precipitation: [rain]}
+    definitions:
+      - "precipitation = rain: There are large raindrops on the windshield clearly distinguishable from dirt."
+  snow:
+    when: {precipitation: [snow]}
+    definitions:
+      - "precipitation = snow: Falling snowflakes are well visible in the image."
+  fog:
+    when: {sky: [foggy]}
+    definitions:
+      - "sky = foggy: Fog is visible, or visibility is in general low."
+  slushy_or_snowy_road:
+    when: {road: [slushy, snowy]}
+    definitions:
+      - "road = slushy: There is recognizable snow mud, and the road is not completely covered by snow."
+      - "road = snowy: The road is completely covered by snow."
+      - "road: Drivable area only, edge of roadway and sidewalk are ignored."
+  dark:
+    when: {illumination: [dark]}
+    definitions:
+      - "illumination = dark: No natural or artificial light source apart from the ego vehicle's headlights."
+  sun_glare:
+    when: {illumination: [sun_glare], light_exposure: [true]}
+    definitions:
+      - "illumination = sun glare: Directly or indirectly (via reflection) dazzling sun or very bright/white sky, e.g., between buildings, at the exit of tunnels or a forest."
+      - "light exposure = true: In the image, there is a light source, e.g., sun or spotlight, and the light shines into the camera. For example, oncoming traffic, streetlights, or rising sun."
+  tunnel:                       # 터널이면서 빛 노출 없음
+    when: {tunnel: [true], light_exposure: [false]}
+    definitions:
+      - "tunnel = true: The vehicle is recognizably in or just in front of a tunnel."
+      - "light exposure = false: None of the following applies. In the image, there is a light source, e.g., sun or spotlight, and the light shines into the camera. For example, oncoming traffic, streetlights, or rising sun."
+  tunnel_exposure:              # 터널이면서 빛 노출 있음
+    when: {tunnel: [true], light_exposure: [true]}
+    definitions:
+      - "tunnel = true: The vehicle is recognizably in or just in front of a tunnel."
+      - "light exposure = true: In the image, there is a light source, e.g., sun or spotlight, and the light shines into the camera. For example, oncoming traffic, streetlights, or rising sun."
+  windshield_contamination:
+    when: {clear_windshield: [false], precipitation: [nothing]}
+    definitions:
+      - "clear windshield = false: The windshield is unclear if dirt, raindrops, leaves, or the windshield wipers is blocking the view. Other obstacles (e.g., mirror, dashboard, hood) does not count as unclear."
+      - "precipitation = nothing: No raindrops or snowflakes are visible in the image."
+  construction_zone:
+    when: {construction_site: [true]}
+    definitions:
+      - "construction site = true: Construction site markings are somewhere in the picture. Construction vehicles alone are not sufficient."

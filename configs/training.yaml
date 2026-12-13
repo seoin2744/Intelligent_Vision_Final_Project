@@ -1,0 +1,11 @@
+# 학습 공통 설정 (Hard KD, Soft KD, GT-SFT)
+
+checkpoint_selection:
+  split: dev                    # data/splits/dev.txt
+  metric: category_macro_f1     # 아래 대분류별 F1의 단순 평균
+  categories:                   # configs/edge_cases.yaml의 대분류
+    - environmental_shift       # A1
+    - exposure_anomaly          # A2
+    - windshield_contamination  # A3
+    - construction_zone         # A4
+  mode: max

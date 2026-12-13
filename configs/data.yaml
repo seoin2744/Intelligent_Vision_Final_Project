@@ -1,0 +1,12 @@
+# 입력과 산출물 위치 (~ 사용 가능, 상대 경로는 프로젝트 루트 기준)
+labels:
+  train: ~/ICRA_workshop/datasets/bdd100K/labels/context/det_v2_train_with_context.json
+  val: ~/ICRA_workshop/datasets/bdd100K/labels/context/det_v2_val_with_context.json
+images:
+  train: ~/ICRA_workshop/datasets/bdd100K/images/100k/train
+  val: ~/ICRA_workshop/datasets/bdd100K/images/100k/val
+gt:
+  train: data/gt_train.jsonl
+  val: data/gt_val.jsonl
+splits_dir: data/splits
+image_copy_dir: data/images

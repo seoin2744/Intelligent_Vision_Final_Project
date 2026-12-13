@@ -1,0 +1,52 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ===== 가상환경 (requirements.lock.txt로 재현) =====
+.venv/
+venv/
+
+# ===== 모델 / 체크포인트 / 캐시 (용량 큼, /mnt/hdd2/seoin에 있음) =====
+# models는 심볼릭 링크라 끝에 / 를 붙이면 매칭이 안 됨
+models
+checkpoints
+hf_cache/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+
+# ===== 데이터 =====
+# 이미지 복사본 (615MB)
+data/images/
+# GT jsonl은 build_gt.py로 다시 만들 수 있으므로 제외
+data/gt_*.jsonl
+# 분할 목록(data/splits/*.txt)은 재현성 때문에 커밋함 → 무시하지 않음
+
+# ===== 실험 산출물 =====
+outputs/smoke/
+outputs/pilot/
+# teacher logprob 원본 (top-20 × 전체 토큰이라 큼)
+outputs/**/*logprob*
+# 예측 파일(outputs/predictions/*.jsonl)은 결과 재현용으로 커밋 (용량 보고 결정)
+
+# ===== 학습 로그 =====
+wandb/
+runs/
+logs/
+*.log
+nohup.out
+
+# ===== 비밀값 =====
+.env
+*.key
+
+# ===== 에디터 / OS =====
+.vscode/
+.idea/
+.DS_Store
+*.swp

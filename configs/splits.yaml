@@ -1,0 +1,19 @@
+seed: 42
+
+rare_holdout:
+  flags: [fog, snow, slushy_or_snowy_road, dark, tunnel, tunnel_exposure]
+  fraction: 0.5                 # flag별 train 양성 중 비율 (내림)
+
+dev:
+  size: 200
+  # flag별 최소 양성 수 (부족하면 있는 만큼)
+  min_positives_per_flag: 10
+  min_positives_rare: 5         # rare_holdout.flags에 있는 flag
+
+train_pool_ordered:
+  size: 10000
+  # 앞 guarantee_at장에 flag별 양성이 최소 min(남은 양성 수, min_positives)장.
+  # 그 뒤로도 같은 비율(min_positives / guarantee_at)을 양성이 남아 있는 한 유지.
+  guarantee_at: 3000
+  min_positives: 150
+  report_prefixes: [3000, 5000, 10000]

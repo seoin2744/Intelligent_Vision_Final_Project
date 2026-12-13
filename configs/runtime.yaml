@@ -1,0 +1,44 @@
+# vLLM 실행 설정 (vllm 0.35.0 / torch 2.14.0+cu130 / transformers 5.25.1)
+
+env:
+  # FlashInfer 샘플러는 JIT 빌드가 실패함 (outputs/smoke/smoke_2b_cu13_linkfail.log)
+  VLLM_USE_FLASHINFER_SAMPLER: "0"
+
+models:
+  teacher:
+    path: models/Qwen3.8-27B-INT4
+    tensor_parallel_size: 2
+    # "auto" 금지: 체크포인트 설정을 따라 FP8 KV 캐시가 다시 켜짐
+    kv_cache_dtype: bfloat16
+  student:
+    path: models/Qwen3.5-2B
+    tensor_parallel_size: 1
+
+# 두 모델 공통 LLM(...) 인자
+llm_common:
+  max_model_len: 4096
+  gpu_memory_utilization: 0.9
+  limit_mm_per_prompt: {image: 1}
+
+# 모든 요청에 적용
+chat_template_kwargs:
+  enable_thinking: false
+
+tasks:
+  teacher_labeling:
+    model: teacher
+    structured_outputs: null      # 스키마 강제 없음
+    temperature: 0                # greedy
+    logprobs_mode: raw_logprobs   # LLM(...) 인자
+    logprobs: 20                  # SamplingParams 인자, 토큰마다 상위 20개 저장
+    max_tokens: 512
+
+  # student 평가 공통: zero-shot, Hard KD, Soft KD, GT-SFT 모두 이 설정 하나를 사용.
+  # 학습된 모델은 rc.llm_kwargs("student_eval", model_path=체크포인트)로 경로만 바꿈.
+  student_eval:
+    model: student
+    structured_outputs: json_schema   # JSON 스키마 강제
+    temperature: 0                    # greedy
+    logprobs_mode: raw_logprobs       # flag별 점수 p(true)/(p(true)+p(false)) 계산용
+    logprobs: 20
+    max_tokens: 512
