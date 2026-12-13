@@ -108,3 +108,53 @@ teacher 오류가 많은 flag 5개에서, 가장 확신하며 틀린 이미지�
 - tunnel / tunnel_exposure: 둘을 합치면 두 모델 모두 터널 11장을 전부 찾고 오탐은 1장. 틀리는 것은 빛 노출 구분뿐임.
 - windshield_contamination: teacher 미탐 30장 중 6장을 보니 오염이 흐릿하거나 축소한 이미지에서는 거의 보이지 않음. GT 기준이 프롬프트의 "시야를 가림"보다 느슨한 것으로 보임.
 - construction_zone 오탐 예시 a9e9f579-61427abd.jpg에는 주황색 콘과 차단대가 보여 GT 누락일 가능성이 있음.
+
+# 프롬프트 수정과 확정 (2026-12-13)
+
+위 pilot 결과는 프롬프트 v1 기준. 이후 dev에서 v2, v3를 한 번씩 실행함. 프롬프트 전문은 `configs/prompts.yaml`.
+
+- v2: dark, tunnel, tunnel_exposure, windshield_contamination 정의 변경
+- v3: v1에서 dark 정의만 v2 문구로 변경
+
+v3를 만든 이유: v2의 AP 상승은 모두 dark에서 나왔고, dark를 뺀 flag 평균 AP는 0.745에서 0.733으로 내려감. tunnel과 windshield 변경은 구분 능력이 나아졌다는 근거가 없고, windshield F1 상승은 모든 이미지를 true로 답한 기준선과 같은 수준.
+
+## v3 합격 규칙 실패와 예외 승인
+
+- 실행 전에 정한 규칙: teacher dark 오탐 2장 이하, dark 외 flag는 v1 대비 각각 2장 이하 변화.
+- 결과: 규칙 실패. teacher windshield_contamination이 3장 바뀜 (허용치 2장). student도 fog 3장, tunnel_exposure 4장이 바뀜.
+- 처리: 사용자가 예외로 승인함.
+- 승인 사유: ±2장 허용치가 잘못 잡혔음. 관찰 한 번에서 나온 값인데, 바뀌는 장수는 0.5 근처 점수의 개수에 따라 늘어나며 windshield에는 그런 점수가 많음. teacher의 dark 제외 flag 평균 AP는 떨어지지 않았고(0.745 → 0.749), 바뀐 3장 중 2장은 0.5 근처의 변화였음.
+- 이 결정은 dev 결과를 본 뒤에 내림. 허용치는 소급해서 고치지 않음.
+
+## 파서 통일 후 재평가
+
+- 평가: 설명 뒤에 JSON이 있으면 그 JSON을 flag와 점수에 모두 사용.
+- KD 학습 데이터: 코드블록을 벗긴 뒤 순수 JSON인 출력만 사용. 나머지는 스키마를 강제해 다시 생성하고 `hard_label_only=true`로 표시.
+- 점수가 없는 이미지의 AP는 모든 flag 점수를 0으로 계산.
+
+| 지표 | teacher v1 | teacher v2 | teacher v3 | student v1 | student v2 | student v3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| environmental_shift F1 | 0.625 | 0.757 | 0.805 | 0.602 | 0.733 | 0.713 |
+| exposure_anomaly F1 | 0.471 | 0.457 | 0.471 | 0.629 | 0.529 | 0.606 |
+| windshield_contamination F1 | 0.140 | 0.282 | 0.136 | 0.257 | 0.243 | 0.254 |
+| construction_zone F1 | 0.710 | 0.710 | 0.710 | 0.632 | 0.686 | 0.649 |
+| 대분류 평균 F1 | 0.486 | 0.551 | 0.530 | 0.530 | 0.548 | 0.555 |
+| 대분류 평균 F1 (A3 제외) | 0.602 | 0.641 | 0.662 | 0.621 | 0.649 | 0.656 |
+| flag 평균 AP | 0.706 | 0.754 | 0.766 | 0.716 | 0.745 | 0.754 |
+| flag 평균 AP (A3 제외) | 0.756 | 0.808 | 0.824 | 0.769 | 0.803 | 0.813 |
+| flag 평균 AP (dark 제외) | 0.745 | 0.733 | 0.749 | 0.758 | 0.731 | 0.751 |
+| dark 오탐 / 미탐 | 30 / 0 | 0 / 4 | 0 / 3 | 40 / 0 | 13 / 0 | 12 / 0 |
+| 설명 + JSON | 1 | 1 | 1 | 0 | 0 | 0 |
+| JSON 없음 | 0 | 1 | 0 | 0 | 0 | 0 |
+
+통일된 파서로 바뀐 값은 teacher v2의 A3 F1(0.286 → 0.282)과 대분류 평균 F1(0.552 → 0.551)뿐이며 결론은 같음. 확정 조건(teacher dark 오탐 2장 이하, dark 제외 flag 평균 AP가 v1 이상)은 통과: 오탐 0장, 0.745 → 0.749.
+
+## 확정 사항
+
+아래는 모두 test 결과를 보기 전에 정함.
+
+- 프롬프트: v3. `edge_case.v3` 문자열(UTF-8)의 SHA256:
+  `07eef7f519534759b96d3f6021f8ada30fc64c32ef2bf0304220a120908430ac`
+- 학습 데이터: N = 3000 (`train_pool_ordered` 앞 3,000장)
+- checkpoint: 마지막 epoch (dev 대분류 평균 F1로 고르던 이전 기준을 대체)
+- 주요 결과는 A3(windshield_contamination) 포함과 제외를 모두 보고

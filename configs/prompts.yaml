@@ -1,7 +1,14 @@
 # teacher 라벨링, 학습, 평가가 모두 쓰는 프롬프트 (src/prompting.py로 읽음)
 # 출력 키 순서는 아래 키 목록 줄을 따름. 키는 configs/edge_cases.yaml의 flags와 같아야 함 (로드할 때 검사)
+
+# 확정 버전 (2026-12-13). 라벨링·학습·평가는 이 버전을 쓰고, 로드할 때 해시를 검사함.
+# sha256은 edge_case.v3 문자열(UTF-8, 끝 줄바꿈 없음)의 값. v1, v2는 pilot 기록용.
+frozen:
+  version: v3
+  sha256: 07eef7f519534759b96d3f6021f8ada30fc64c32ef2bf0304220a120908430ac
+
 edge_case:
-  user: |-
+  v1: |-
     You are analyzing a single front-camera image from a car (dashcam view through the windshield).
     Decide whether each condition below is present.
     Answer with a JSON object only, with exactly these 10 keys in this order, each value true or false:
@@ -13,6 +20,46 @@ edge_case:
     - fog: fog is visible or overall visibility is low due to fog.
     - slushy_or_snowy_road: the drivable road surface is partly covered with slush or completely covered with snow.
     - dark: apart from the ego vehicle's own headlights, there is no natural or artificial light at all.
+    - tunnel: the vehicle is inside or directly in front of a tunnel, and no light source shines directly into the camera.
+    - sun_glare: glaring sunlight (direct or reflected) or a very bright white sky, with the light shining directly into the camera.
+    - tunnel_exposure: the vehicle is inside or directly in front of a tunnel, and a light source (e.g., the bright tunnel exit or entrance, or strong lamps) shines directly into the camera.
+    - windshield_contamination: dirt, leaves, or wipers obstruct the view through the windshield (raindrops do not count).
+    - construction_zone: construction site markings (e.g., cones, barriers, construction signs) are visible; construction vehicles alone do not count.
+
+  # v1에서 dark, tunnel, tunnel_exposure, windshield_contamination 정의만 변경
+  v2: |-
+    You are analyzing a single front-camera image from a car (dashcam view through the windshield).
+    Decide whether each condition below is present.
+    Answer with a JSON object only, with exactly these 10 keys in this order, each value true or false:
+    rain, snow, fog, slushy_or_snowy_road, dark, tunnel, sun_glare, tunnel_exposure, windshield_contamination, construction_zone
+
+    Definitions:
+    - rain: large raindrops are visible on the windshield, clearly distinguishable from dirt.
+    - snow: falling snowflakes are clearly visible.
+    - fog: fog is visible or overall visibility is low due to fog.
+    - slushy_or_snowy_road: the drivable road surface is partly covered with slush or completely covered with snow.
+    - dark: there is essentially no light source in the scene other than the ego vehicle's own headlights. If any streetlight, building light, traffic light, or other vehicles' lights are visible, answer false. An ordinary night street with streetlights is NOT dark.
+    - tunnel: the vehicle is inside or directly in front of a tunnel, and no part of the image is overexposed by a light source.
+    - sun_glare: glaring sunlight (direct or reflected) or a very bright white sky, with the light shining directly into the camera.
+    - tunnel_exposure: the vehicle is inside or directly in front of a tunnel, and a bright light source causes overexposure in the image (e.g., the tunnel exit or entrance appears as a washed-out white area, or strong lamps create glare).
+    - windshield_contamination: any dirt, smudges, streaks, dust, leaves, or a visible wiper blade on the windshield, even if minor or only partly affecting the view (raindrops do not count).
+    - construction_zone: construction site markings (e.g., cones, barriers, construction signs) are visible; construction vehicles alone do not count.
+
+  # v1에서 dark 정의만 v2 문구로 변경 (사용자 선택, 2026-12-13)
+  # 이유: v2의 AP 상승은 모두 dark에서 나옴. dark를 뺀 flag 평균 AP는 0.745 -> 0.733으로 하락.
+  # tunnel, windshield 변경은 구분 능력이 나아졌다는 근거가 없고, windshield F1 상승은 전부 true로 답한 기준선과 같음.
+  v3: |-
+    You are analyzing a single front-camera image from a car (dashcam view through the windshield).
+    Decide whether each condition below is present.
+    Answer with a JSON object only, with exactly these 10 keys in this order, each value true or false:
+    rain, snow, fog, slushy_or_snowy_road, dark, tunnel, sun_glare, tunnel_exposure, windshield_contamination, construction_zone
+
+    Definitions:
+    - rain: large raindrops are visible on the windshield, clearly distinguishable from dirt.
+    - snow: falling snowflakes are clearly visible.
+    - fog: fog is visible or overall visibility is low due to fog.
+    - slushy_or_snowy_road: the drivable road surface is partly covered with slush or completely covered with snow.
+    - dark: there is essentially no light source in the scene other than the ego vehicle's own headlights. If any streetlight, building light, traffic light, or other vehicles' lights are visible, answer false. An ordinary night street with streetlights is NOT dark.
     - tunnel: the vehicle is inside or directly in front of a tunnel, and no light source shines directly into the camera.
     - sun_glare: glaring sunlight (direct or reflected) or a very bright white sky, with the light shining directly into the camera.
     - tunnel_exposure: the vehicle is inside or directly in front of a tunnel, and a light source (e.g., the bright tunnel exit or entrance, or strong lamps) shines directly into the camera.

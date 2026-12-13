@@ -1,11 +1,37 @@
-# 학습 공통 설정 (Hard KD, Soft KD, GT-SFT)
+# 학습 공통 설정 (Hard KD, Soft KD, GT-SFT). test 결과를 보기 전에 정함 (2026-12-13, docs/pilot.md)
 
-checkpoint_selection:
-  split: dev                    # data/splits/dev.txt
-  metric: category_macro_f1     # 아래 대분류별 F1의 단순 평균
-  categories:                   # configs/edge_cases.yaml의 대분류
-    - environmental_shift       # A1
-    - exposure_anomaly          # A2
-    - windshield_contamination  # A3
-    - construction_zone         # A4
-  mode: max
+train:
+  split: train_pool_ordered
+  n: 3000                       # 앞에서부터 N장
+
+# 세 조건 모두 같은 설정
+epochs: 2
+seed: 42
+learning_rate: 1.0e-4
+lr_scheduler: linear            # TRL 기본값
+warmup_steps: 0
+weight_decay: 0.0
+effective_batch: 16             # per_device_batch x gradient accumulation
+per_device_batch: 4
+bf16: true
+gradient_checkpointing: true
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.0
+  # 언어 모델의 attention(linear attention 포함)과 MLP만. vision encoder와 lm_head는 고정
+  target_modules: '.*language_model.*\.(q_proj|k_proj|v_proj|o_proj|in_proj_qkv|in_proj_z|in_proj_a|in_proj_b|out_proj|gate_proj|up_proj|down_proj)'
+
+conditions:
+  hard_kd: {target: teacher, ce_weight: 1.0, kl_weight: 0.0}
+  soft_kd: {target: teacher, ce_weight: 0.5, kl_weight: 0.5}   # hard_label_only 행은 CE 1.0, KL 0
+  gt_sft: {target: gt, ce_weight: 1.0, kl_weight: 0.0}
+
+teacher_labels: outputs/labels/teacher_v3   # .jsonl, _raw_logprobs.jsonl
+output_dir: /mnt/hdd2/seoin/checkpoints     # <condition>/checkpoint-*, epoch마다 저장하고 모두 보관
+
+# 마지막 epoch의 checkpoint를 사용 (dev 대분류 평균 F1로 고르던 이전 기준을 대체)
+checkpoint: last_epoch
+
+reporting:
+  main_results: [with_a3, without_a3]   # A3 = windshield_contamination

@@ -1,7 +1,7 @@
 """분할 하나에 vLLM 추론 실행. 설정은 configs/runtime.yaml, 프롬프트는 configs/prompts.yaml.
 
-    python src/experiments/infer.py --task teacher_labeling --split dev --out outputs/pilot/teacher
-    python src/experiments/infer.py --task student_eval --split dev --out outputs/pilot/student [--model 체크포인트]
+    python src/experiments/infer.py --task teacher_labeling --split dev --prompt v1 --out outputs/pilot/teacher
+    python src/experiments/infer.py --task student_eval --split dev --prompt v1 --out outputs/pilot/student [--model 체크포인트]
 
 결과: {out}.jsonl (출력, flag, 점수), {out}_logprobs.jsonl (토큰별 상위 logprob), {out}_meta.json (속도, 설정)
 """
@@ -27,10 +27,37 @@ def image_paths(names):
     return [copies / n if (copies / n).is_file() else Path(original[n]) for n in names]
 
 
+def generate(llm, sampling, paths, version):
+    msgs = []
+    for x in paths:
+        with Image.open(x) as im:
+            msgs.append(prompting.build_messages(im.convert("RGB"), version))
+    return llm.chat(msgs, sampling, chat_template_kwargs=rc.CHAT_TEMPLATE_KWARGS, use_tqdm=False)
+
+
+def to_record(name, output):
+    """(출력 해석 결과, 토큰별 상위 logprob). logprob 없이 생성했으면 점수와 두 번째 값은 None."""
+    c = output.outputs[0]
+    ids = list(c.token_ids)
+    parsed = prompting.parse_output(c.text)
+    scores = lps = None
+    if c.logprobs:
+        tokens = [d[i].decoded_token or "" for i, d in zip(ids, c.logprobs, strict=True)]
+        top = [[(v.decoded_token or "", v.logprob) for v in d.values()] for d in c.logprobs]
+        scores = prompting.flag_scores(parsed["json"], tokens, top)
+        ranked = [sorted(d.items(), key=lambda kv: -kv[1].logprob) for d in c.logprobs]
+        lps = {"token_ids": ids, "top_ids": [[k for k, _ in d] for d in ranked],
+               "top_logprobs": [[round(v.logprob, 5) if v.logprob > -1e9 else None for _, v in d] for d in ranked]}
+    return {"name": name, "text": c.text, "flags": parsed["flags"], "error": parsed["error"], "json_kind": parsed["kind"],
+            "scores": scores, "finish_reason": c.finish_reason, "output_tokens": len(ids),
+            "prompt_tokens": len(output.prompt_token_ids)}, lps
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--task", required=True, choices=list(rc.CONFIG["tasks"]))
     p.add_argument("--split", required=True)
+    p.add_argument("--prompt", default=prompting.FROZEN, choices=list(prompting.PROMPTS), help="프롬프트 버전 (기본: 확정 버전)")
     p.add_argument("--limit", type=int, help="앞에서부터 N장")
     p.add_argument("--model", help="학습된 체크포인트 경로")
     p.add_argument("--out", required=True)
@@ -42,20 +69,13 @@ def main():
     llm_kw = rc.llm_kwargs(a.task, a.model)
     sampling = SamplingParams(**rc.sampling_kwargs(a.task, prompting.SCHEMA if forced else None))
 
-    def run(ps):
-        msgs = []
-        for x in ps:
-            with Image.open(x) as im:
-                msgs.append(prompting.build_messages(im.convert("RGB")))
-        return llm.chat(msgs, sampling, chat_template_kwargs=rc.CHAT_TEMPLATE_KWARGS)
-
     t = time.perf_counter()
     llm = LLM(**llm_kw)
     load_s = time.perf_counter() - t
-    blank = [prompting.build_messages(Image.new("RGB", (1280, 720), c)) for c in ("gray", "navy")]
+    blank = [prompting.build_messages(Image.new("RGB", (1280, 720), c), a.prompt) for c in ("gray", "navy")]
     llm.chat(blank, sampling, chat_template_kwargs=rc.CHAT_TEMPLATE_KWARGS)  # 워밍업
     t = time.perf_counter()
-    outputs = run(paths)
+    outputs = generate(llm, sampling, paths, a.prompt)
     infer_s = time.perf_counter() - t
 
     out = resolve(a.out)
@@ -63,22 +83,11 @@ def main():
     n_tok = 0
     with open(f"{out}.jsonl", "w", encoding="utf-8") as f, open(f"{out}_logprobs.jsonl", "w") as g:
         for name, o in zip(names, outputs, strict=True):
-            c = o.outputs[0]
-            ids = list(c.token_ids)
-            n_tok += len(ids)
-            # 종료 토큰은 decoded_token이 있어도 text에 없으므로 값 위치 계산에 영향이 없다.
-            tokens = [d[i].decoded_token or "" for i, d in zip(ids, c.logprobs)]
-            top = [[(v.decoded_token or "", v.logprob) for v in d.values()] for d in c.logprobs]
-            flags, error, fenced = prompting.parse_output(c.text)
-            f.write(json.dumps({"name": name, "text": c.text, "flags": flags, "error": error, "fenced": fenced,
-                                "scores": prompting.flag_scores(c.text, tokens, top),
-                                "finish_reason": c.finish_reason, "output_tokens": len(ids),
-                                "prompt_tokens": len(o.prompt_token_ids)}, ensure_ascii=False) + "\n")
-            ranked = [sorted(d.items(), key=lambda kv: -kv[1].logprob) for d in c.logprobs]
-            g.write(json.dumps({"name": name, "token_ids": ids,
-                                "top_ids": [[k for k, _ in d] for d in ranked],
-                                "top_logprobs": [[round(v.logprob, 5) if v.logprob > -1e9 else None for _, v in d]
-                                                 for d in ranked]}, separators=(",", ":")) + "\n")
+            rec, lps = to_record(name, o)
+            n_tok += rec["output_tokens"]
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            if lps:
+                g.write(json.dumps({"name": name, **lps}, separators=(",", ":")) + "\n")
     meta = {"args": vars(a), "llm_kwargs": llm_kw, "task": rc.CONFIG["tasks"][a.task], "images": len(names),
             "load_s": load_s, "infer_s": infer_s, "images_per_s": len(names) / infer_s,
             "output_tokens_per_s": n_tok / infer_s}

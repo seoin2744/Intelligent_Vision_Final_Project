@@ -33,6 +33,13 @@ tasks:
     logprobs: 20                  # SamplingParams 인자, 토큰마다 상위 20개 저장
     max_tokens: 512
 
+  # 순수 JSON이 아닌 teacher 출력만 다시 생성. hard label로만 사용 (hard_label_only=true)
+  teacher_regeneration:
+    model: teacher
+    structured_outputs: json_schema
+    temperature: 0
+    max_tokens: 512
+
   # student 평가 공통: zero-shot, Hard KD, Soft KD, GT-SFT 모두 이 설정 하나를 사용.
   # 학습된 모델은 rc.llm_kwargs("student_eval", model_path=체크포인트)로 경로만 바꿈.
   student_eval:

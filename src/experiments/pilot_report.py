@@ -1,4 +1,4 @@
-"""outputs/pilot/{teacher,student}* -> docs/pilot.md, outputs/pilot/metrics.json"""
+"""outputs/pilot/{teacher,student}* -> outputs/pilot/report.md, outputs/pilot/metrics.json (docs/pilot.md는 이후 결정을 직접 덧붙인 문서라 덮어쓰지 않음)"""
 import json
 import sys
 from pathlib import Path
@@ -98,7 +98,7 @@ def main():
             "## teacher 오답 예시", "",
             "teacher 오류가 많은 flag 5개에서, 가장 확신하며 틀린 이미지를 하나씩 골랐음.", "",
             md_table(["이미지", "기준 flag", "GT 양성", "teacher 양성", "teacher 점수"], ex_rows), ""]
-    (ROOT / "docs" / "pilot.md").write_text("\n".join(out), encoding="utf-8")
+    (PILOT / "report.md").write_text("\n".join(out), encoding="utf-8")
 
 
 if __name__ == "__main__":
