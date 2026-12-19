@@ -21,7 +21,9 @@ from prompting import CATEGORIES, FLAGS
 CONDS = ["zeroshot", "hard_kd", "soft_kd", "gt_sft", "teacher"]
 STUDENTS = CONDS[:4]
 PAIRS = [("hard_kd", "zeroshot"), ("soft_kd", "zeroshot"), ("soft_kd", "hard_kd"),
-         ("gt_sft", "hard_kd"), ("gt_sft", "soft_kd"), ("teacher", "hard_kd")]
+         ("gt_sft", "hard_kd"), ("gt_sft", "soft_kd"), ("teacher", "hard_kd"), ("teacher", "zeroshot")]
+FOLLOW = ["gt_sft_300", "soft_kd_value"]  # 후속 실험 (post-hoc). 예측이 모두 있을 때만 표를 만든다
+FOLLOW_PAIRS = [("gt_sft_300", "hard_kd"), ("gt_sft_300", "gt_sft"), ("soft_kd_value", "soft_kd"), ("soft_kd_value", "hard_kd")]
 A3 = "windshield_contamination"
 CATS = list(CATEGORIES)
 CODE = {c: v["code"] for c, v in load_config("edge_cases")["categories"].items()}
@@ -29,6 +31,7 @@ MIN_POS, N_BOOT, SEED, KS = 20, 1000, 42, (50, 100, 500)
 OUT, DOC = ROOT / "outputs/analysis", ROOT / "docs/results.md"
 MARK = "<!-- 아래 표는 src/experiments/analyze.py가 생성. 직접 고치지 말 것 -->"
 DOC_PARTS = []
+POST_HOC_METRIC = f"† 양성 {MIN_POS}장 이상 flag만의 평균 AP는 test 결과를 본 뒤에 추가한 지표임 (사전에 정한 지표가 아님)."
 
 
 # ---------- 입출력 ----------
@@ -150,33 +153,34 @@ def main_table(gt, data, res):
     emit("1_test_categories", rows)
     means = [("cat_f1", "대분류 평균 F1"), ("cat_f1_no_a3", "대분류 평균 F1 (A3 제외)"),
              ("ap", "flag 평균 AP"), ("ap_no_a3", "flag 평균 AP (A3 제외)"),
-             ("ap_ok", f"flag 평균 AP (양성 {MIN_POS}장 이상 6개)"), ("ap_ok_no_a3", f"flag 평균 AP (양성 {MIN_POS}장 이상, A3 제외 5개)")]
+             ("ap_ok", f"† flag 평균 AP (양성 {MIN_POS}장 이상 6개)"), ("ap_ok_no_a3", f"† flag 평균 AP (양성 {MIN_POS}장 이상, A3 제외 5개)")]
     emit("1_test_means", [{"metric": k, **{c: res[c][k] for c in CONDS}} for k, _ in means])
     doc("### 1-5. 대분류 F1과 평균", md_table(["지표", "양성", *CONDS], [
         *([f"{CODE[k]} {k} F1", int(gc[:, i].sum()), *(num(res[c]["cats"][k]["f1"]) for c in CONDS)] for i, k in enumerate(CATS)),
         *([t, "", *(num(res[c][k]) for c in CONDS)] for k, t in means)]))
+    doc(POST_HOC_METRIC)
     base = gc.mean(0)[CATS.index(A3)]
     doc(f"참고: A3는 모든 이미지를 true로 답해도 F1이 {2 * base / (1 + base):.3f}임.")
 
 
 # ---------- 2, 5, 6의 부트스트랩 ----------
-def bootstrap(gt, data, res):
+def bootstrap(gt, data, res, conds=CONDS):
     gc, n = to_cats(gt), len(gt)
-    pc = {c: to_cats(data[c][0]) for c in CONDS}
-    ap_fn = {c: [WeightedAP(gt[:, i], data[c][1][:, i]) for i in range(len(FLAGS))] for c in CONDS}
+    pc = {c: to_cats(data[c][0]) for c in conds}
+    ap_fn = {c: [WeightedAP(gt[:, i], data[c][1][:, i]) for i in range(len(FLAGS))] for c in conds}
     ones = np.ones(n, dtype=int)
-    for c in CONDS:
+    for c in conds:
         for i, f in enumerate(FLAGS):
             assert abs(ap_fn[c][i](ones) - res[c]["flags"][f]["ap"]) < 1e-9
     wrong = data["teacher"][0] != gt
     same = {c: data[c][0] == data["teacher"][0] for c in STUDENTS}
     no3c, no3f = [c != A3 for c in CATS], [f != A3 for f in FLAGS]
     ok = gt.sum(0) >= MIN_POS
-    S = {k: {c: [] for c in CONDS} for k in ("cat_f1", "cat_f1_no_a3", "ap", "ap_no_a3", "ap_ok", "ap_ok_no_a3", "flag_ap", "flag_recall")}
+    S = {k: {c: [] for c in conds} for k in ("cat_f1", "cat_f1_no_a3", "ap", "ap_no_a3", "ap_ok", "ap_ok_no_a3", "flag_ap", "flag_recall")}
     T = {c: [] for c in STUDENTS}
     for w in bootstrap_weights(n):
         pos, posf = w @ gc, w @ gt
-        for c in CONDS:
+        for c in conds:
             den = pos + w @ pc[c]
             f1 = np.where(den > 0, 2 * (w @ (gc & pc[c])) / np.maximum(den, 1), 0)
             ap = np.array([fn(w) for fn in ap_fn[c]])
@@ -193,23 +197,30 @@ def bootstrap(gt, data, res):
     return {k: {c: np.array(v) for c, v in d.items()} for k, d in S.items()}, {c: np.array(v) for c, v in T.items()}
 
 
-def pair_table(res, S):
-    cols = [("cat_f1", "대분류 평균 F1"), ("cat_f1_no_a3", "대분류 평균 F1 (A3 제외)"), ("ap", "flag 평균 AP"),
-            ("ap_no_a3", "flag 평균 AP (A3 제외)"), ("ap_ok", "AP (양성 20+)"), ("ap_ok_no_a3", "AP (양성 20+, A3 제외)")]
+PAIR_COLS = [("cat_f1", "대분류 평균 F1"), ("cat_f1_no_a3", "대분류 평균 F1 (A3 제외)"), ("ap", "flag 평균 AP"),
+             ("ap_no_a3", "flag 평균 AP (A3 제외)"), ("ap_ok", "† AP (양성 20+)"), ("ap_ok_no_a3", "† AP (양성 20+, A3 제외)")]
+
+
+def pair_rows(name, pairs, res, S):
     rows, table = [], []
-    for a, b in PAIRS:
+    for a, b in pairs:
         line = [f"{a} − {b}"]
-        for k, _ in cols:
+        for k, _ in PAIR_COLS:
             d, (lo, hi) = res[a][k] - res[b][k], ci(S[k][a] - S[k][b])
             rows.append({"pair": f"{a} - {b}", "metric": k, "diff": d, "ci_low": lo, "ci_high": hi, "excludes_zero": bool(lo > 0 or hi < 0)})
             line.append(ci_text(d, lo, hi))
         table.append(line)
-    emit("2_bootstrap_pairs", rows)
+    emit(name, rows)
+    return md_table(["쌍", *(t for _, t in PAIR_COLS)], table)
+
+
+def pair_table(res, S):
+    table = pair_rows("2_bootstrap_pairs", PAIRS, res, S)
     doc("## 표 2. 조건 간 차이 (paired bootstrap)",
         f"test 이미지를 같은 표본으로 {N_BOOT:,}회 재표본 (seed {SEED}), 95% 백분위수 구간. `*` = 구간이 0을 포함하지 않음. 여러 쌍과 지표를 비교했지만 다중 비교 보정은 하지 않음.",
         "재표본에 양성이 하나도 없는 flag는 그 회차의 AP 평균에서 뺌. 두 조건에 똑같이 적용됨.",
-        "`양성 20+` 두 열은 요청에 없던 참고값. flag 평균 AP의 10개 중 4개가 양성 14장 이하이기 때문에 추가함.",
-        md_table(["쌍", *(t for _, t in cols)], table))
+        POST_HOC_METRIC + " flag 평균 AP의 10개 중 4개가 양성 14장 이하라서 추가함. teacher − zeroshot 쌍도 첫 결과를 본 뒤에 추가함.",
+        table)
 
 
 # ---------- 3 ----------
@@ -411,6 +422,86 @@ def error_detail(gt, preds, contexts):
         f"hard_kd와 soft_kd가 10개 flag를 모두 똑같이 답한 이미지: {same:,} / {len(gt):,}장.")
 
 
+# ---------- 후속 실험 (post-hoc) ----------
+def teacher_confidence(label_rows, base):
+    """학습 라벨의 값 토큰 위치에서 teacher 1순위 토큰 확률. 생성 토큰 위치는 값이 시작하는 글자로 찾는다."""
+    from transformers import AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(ROOT / load_config("runtime")["models"]["teacher"]["path"])
+    piece = {}
+    use = {r["name"] for r in label_rows if not r["hard_label_only"]}
+    value, other, answers = [], [], []
+    for r in map(json.loads, open(f"{base}_raw_logprobs.jsonl", encoding="utf-8")):
+        if r["name"] not in use:
+            continue
+        texts = [piece.setdefault(i, tok.decode([i])).strip() for i in r["token_ids"]]
+        begin, end = next(i for i, t in enumerate(texts) if t.startswith("{")), max(i for i, t in enumerate(texts) if t.endswith("}"))
+        top = [math.exp(x[0]) for x in r["top_logprobs"]]
+        at = [i for i in range(begin, end + 1) if texts[i] in ("true", "false")]
+        assert [texts[i] == "true" for i in at] == [r["flags"][f] for f in FLAGS], r["name"]
+        value.append([top[i] for i in at])
+        answers.append([texts[i] == "true" for i in at])
+        other += [top[i] for i in range(begin, end + 1) if i not in at]
+    value, answers = np.array(value), np.array(answers)
+    stat = lambda g, x: {"group": g, "positions": x.size, "gt_0.99": (x > .99).mean(), "gt_0.9": (x > .9).mean(), "le_0.9": (x <= .9).mean(),
+                         "le_0.7": (x <= .7).mean(), "p1": np.percentile(x, 1), "p10": np.percentile(x, 10), "p50": np.percentile(x, 50), "mean": x.mean()}
+    rows = [stat("값 토큰 전체", value), stat("값 토큰 (A3 제외)", value[:, [f != A3 for f in FLAGS]]),
+            stat("teacher가 true로 답한 값", value[answers]), stat("teacher가 false로 답한 값", value[~answers]),
+            *(stat(f, value[:, i]) for i, f in enumerate(FLAGS)), stat("값이 아닌 JSON 토큰", np.array(other))]
+    emit("F1_teacher_top1", rows)
+    per_image = (value <= .9).any(1).mean()
+    doc("### 표 F1. teacher의 값 토큰 확신도 (학습 이미지)",
+        f"hard_label_only 4장을 뺀 {len(value):,}장. 값은 1순위 토큰 확률 (어휘 전체 기준). 10개 값 중 하나라도 0.9 이하인 이미지는 {per_image:.1%}.",
+        md_table(["위치", "개수", "> 0.99", "> 0.9", "≤ 0.9", "≤ 0.7", "p1", "p10", "중앙값", "평균"],
+                 [[r["group"], f"{r['positions']:,}", *(num(float(r[k])) for k in list(r)[2:])] for r in rows]))
+
+
+def kl_share(n_value=10, n_all=90):
+    """soft_kd 로그에는 위치별 KL이 없다. 이미지 순서가 같은 soft_kd_value 로그로 초반의 값 토큰 비중만 어림한다."""
+    root = Path(load_config("training")["output_dir"])
+    log = {c: [r for r in json.loads((root / c / "log_history.json").read_text()) if "kl" in r and "loss" in r] for c in ("soft_kd", "soft_kd_value")}
+    rows = [{"last_step": a["step"], "soft_kd_kl_mean": a["kl"], "soft_kd_value_kl_mean": b["kl"],
+             "approx_value_share": b["kl"] * n_value / (a["kl"] * n_all)} for a, b in zip(log["soft_kd"], log["soft_kd_value"]) if a["step"] <= 20]
+    emit("F1_kl_share_estimate", rows)
+    doc("soft_kd의 KL 총합에서 값 토큰이 차지한 비중은 로그로 복원할 수 없음 (위치 평균만 기록됨). 아래는 같은 이미지 순서로 학습한 soft_kd_value의 로그를 빌린 초반 추정치."
+        f" 추정 = 값 위치 평균 KL × {n_value} / (전체 위치 평균 KL × {n_all}). 두 모델은 첫 update부터 달라지므로 대략적인 값임.",
+        md_table(["step", "soft_kd 평균 KL", "soft_kd_value 평균 KL", "값 토큰 비중 추정"],
+                 [[f"{r['last_step'] - 4}~{r['last_step']}", num(r["soft_kd_kl_mean"], 4), num(r["soft_kd_value_kl_mean"], 4), f"{r['approx_value_share']:.0%}"] for r in rows]))
+
+
+def follow_up(gt, data, res, rare_gt, rare_data):
+    """본 결과와 같은 정의, 같은 재표본으로 후속 조건을 비교."""
+    conds = ["zeroshot", "hard_kd", "soft_kd", "soft_kd_value", "gt_sft_300", "gt_sft", "teacher"]
+    npos, gc = gt.sum(0), to_cats(gt)
+    kl_share()
+    S, _ = bootstrap(gt, data, res, [*CONDS, *FOLLOW])
+    doc("### 표 F2. 후속 조건의 test 성능", md_table(["지표", "양성", *conds], [
+        *([f"{CODE[k]} {k} F1", int(gc[:, i].sum()), *(num(res[c]["cats"][k]["f1"]) for c in conds)] for i, k in enumerate(CATS)),
+        *([t, "", *(num(res[c][k]) for c in conds)] for k, t in PAIR_COLS)]), POST_HOC_METRIC)
+    emit("F2_test_summary", [*({"metric": f"{k}_f1", **{c: res[c]["cats"][k]["f1"] for c in conds}} for k in CATS),
+                             *({"metric": k, **{c: res[c][k] for c in conds}} for k, _ in PAIR_COLS)])
+    doc("### 표 F3. 후속 조건 간 차이 (paired bootstrap)", "표 2와 같은 재표본, 같은 표기. 다중 비교 보정 없음.",
+        pair_rows("F3_bootstrap_pairs", FOLLOW_PAIRS, res, S),
+        "test에서 10개 flag의 답이 모두 같은 이미지: " + ", ".join(
+            f"soft_kd_value와 {c} {int((data['soft_kd_value'][0] == data[c][0]).all(1).sum()):,}장" for c in ("soft_kd", "hard_kd")) + f" (전체 {len(gt):,}장).")
+    emit("F4_test_flags", [{"condition": c, "flag": f, "positives": int(npos[i]), "unreliable": bool(npos[i] < MIN_POS), **res[c]["flags"][f]}
+                           for c in FOLLOW for i, f in enumerate(FLAGS)])
+    doc("### 표 F4. flag별 F1과 AP (test)", md_table(["flag", "양성", "지표", *conds], [
+        [mark(f, npos[i]), int(npos[i]), k.upper(), *(num(res[c]["flags"][f][k]) for c in conds)]
+        for k in ("f1", "ap") for i, f in enumerate(FLAGS)]))
+    rows, table = [], []
+    for f in load_config("splits")["rare_holdout"]["flags"]:
+        i = FLAGS.index(f)
+        n, line = int(rare_gt[:, i].sum()), []
+        for c in conds:
+            k = int((rare_gt[:, i] & rare_data[c][0][:, i]).sum())
+            lo, hi = wilson(k, n)
+            rows.append({"flag": f, "condition": c, "hits": k, "positives": n, "recall": k / n, "ci_low": lo, "ci_high": hi})
+            line.append(f"{k}/{n} = {k / n:.2f} [{lo:.2f}, {hi:.2f}]")
+        table.append([f, n, *line])
+    emit("F5_test_rare_recall", rows)
+    doc("### 표 F5. test_rare recall", "맞은 수/양성 수와 Wilson 95% 구간. precision은 의미가 없음 (표 3과 같음).", md_table(["flag", "양성", *conds], table))
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     gt_rows = {r["name"]: r for s in ("train", "val") for r in read_gt(s)}
@@ -441,6 +532,15 @@ def main():
     day_night(gt, data, np.array([tod[n] for n in names]))
 
     error_detail(gt, preds, [gt_rows[n]["context"] for n in names])
+
+    doc("## 후속 실험 표 (post-hoc)", "본 결과(표 1~9)를 본 뒤에 정한 분석과 실험. 정의는 본 결과와 같음.")
+    teacher_confidence(label_rows, resolve(cfg["teacher_labels"]))
+    if all((ROOT / f"outputs/predictions/{c}/{s}.jsonl").exists() for c in FOLLOW for s in ("test", "test_rare")):
+        for c in FOLLOW:
+            data[c] = to_arrays(load_rows(ROOT / f"outputs/predictions/{c}/test.jsonl", names))
+            rare_data[c] = to_arrays(load_rows(ROOT / f"outputs/predictions/{c}/test_rare.jsonl", rare))
+            res[c] = summarize(gt, *data[c])
+        follow_up(gt, data, res, rare_gt, rare_data)
 
     head = DOC.read_text(encoding="utf-8").split(MARK)[0].rstrip() if DOC.exists() else "# test 결과"
     DOC.write_text("\n\n".join([head, MARK, *DOC_PARTS]) + "\n", encoding="utf-8")

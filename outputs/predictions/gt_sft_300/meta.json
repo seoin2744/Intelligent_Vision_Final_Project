@@ -1,0 +1,25 @@
+{
+  "prompt_version": "v3",
+  "prompt_sha256": "07eef7f519534759b96d3f6021f8ada30fc64c32ef2bf0304220a120908430ac",
+  "llm_kwargs": {
+    "max_model_len": 4096,
+    "gpu_memory_utilization": 0.9,
+    "limit_mm_per_prompt": {
+      "image": 1
+    },
+    "tensor_parallel_size": 1,
+    "model": "/mnt/hdd2/seoin/checkpoints/gt_sft_300/merged",
+    "logprobs_mode": "raw_logprobs"
+  },
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "task": {
+    "model": "student",
+    "structured_outputs": "json_schema",
+    "temperature": 0,
+    "logprobs_mode": "raw_logprobs",
+    "logprobs": 20,
+    "max_tokens": 512
+  }
+}

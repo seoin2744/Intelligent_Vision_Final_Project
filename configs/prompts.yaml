@@ -65,3 +65,23 @@ edge_case:
     - tunnel_exposure: the vehicle is inside or directly in front of a tunnel, and a light source (e.g., the bright tunnel exit or entrance, or strong lamps) shines directly into the camera.
     - windshield_contamination: dirt, leaves, or wipers obstruct the view through the windshield (raindrops do not count).
     - construction_zone: construction site markings (e.g., cones, barriers, construction signs) are visible; construction vehicles alone do not count.
+
+  # v3에서 sun_glare, tunnel_exposure, tunnel, windshield_contamination 정의만 변경 (사용자 작성, 2026-12-14)
+  # GT 라벨링 관례에 맞춘 후속 실험(docs/followup2.md)용. 확정 버전은 그대로 v3
+  v4: |-
+    You are analyzing a single front-camera image from a car (dashcam view through the windshield).
+    Decide whether each condition below is present.
+    Answer with a JSON object only, with exactly these 10 keys in this order, each value true or false:
+    rain, snow, fog, slushy_or_snowy_road, dark, tunnel, sun_glare, tunnel_exposure, windshield_contamination, construction_zone
+
+    Definitions:
+    - rain: large raindrops are visible on the windshield, clearly distinguishable from dirt.
+    - snow: falling snowflakes are clearly visible.
+    - fog: fog is visible or overall visibility is low due to fog.
+    - slushy_or_snowy_road: the drivable road surface is partly covered with slush or completely covered with snow.
+    - dark: there is essentially no light source in the scene other than the ego vehicle's own headlights. If any streetlight, building light, traffic light, or other vehicles' lights are visible, answer false. An ordinary night street with streetlights is NOT dark.
+    - tunnel: the vehicle is inside or directly in front of a tunnel, and there is no strong light shining into the camera.
+    - sun_glare: glaring sunlight (direct or reflected) or a very bright white sky that causes visible overexposure or washes out part of the image. Bright sunlit scenes without overexposure are false.
+    - tunnel_exposure: the vehicle is inside or directly in front of a tunnel, and strong light (bright tunnel exit or entrance, or bright tunnel lamps) shines into the camera or causes overexposure. A tunnel interior with bright ceiling lamps counts.
+    - windshield_contamination: the windshield is not perfectly clear. This includes dirt, smudges, streaks, leftover droplets, wiper blades, reflections of the dashboard or objects on the glass, and light streaks or halos caused by the glass. Do not count it when it is actively raining.
+    - construction_zone: construction site markings (e.g., cones, barriers, construction signs) are visible; construction vehicles alone do not count.

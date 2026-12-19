@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "experiments"))
-from losses import IGNORE, kd_loss, topk_kl
+from losses import IGNORE, kd_loss, topk_kl, value_token_mask
 
 B, L, V, K = 3, 9, 50, 20
 
@@ -90,6 +90,32 @@ class LossTest(unittest.TestCase):
         every = self.soft(self.logits, {**teacher, "hard_label_only": torch.ones(B, dtype=torch.bool)})
         self.assertIsNone(every["kl"])
         self.assertAlmostEqual(every["loss"].item(), every["ce"].item(), places=6)
+
+    def test_value_token_mask(self):
+        # 값 토큰 = 7(true), 8(false). 마지막은 종료 토큰
+        self.assertEqual(value_token_mask([1, 7, 2, 8, 3, 8, 9], {7, 8}, 3), [False, True, False, True, False, True, False])
+        for wrong in ([1, 7, 2], [7, 8, 7, 8]):
+            with self.assertRaises(ValueError):
+                value_token_mask(wrong, {7, 8}, 3)
+
+    def test_value_only_kl(self):
+        teacher = self.teacher_from(torch.randn(B, L, V, dtype=torch.float64))
+        values = torch.zeros(B, L, dtype=torch.bool)
+        values[:, [4, 6]] = True
+        only = {**teacher, "kl_mask": values}
+        full, got = self.soft(self.logits, teacher), self.soft(self.logits, only)
+        # KL은 값 위치(직전 위치의 logit)만의 평균, CE는 전체 target 그대로
+        want = topk_kl(self.logits[:, [3, 5]], teacher["teacher_ids"][:, [4, 6]], teacher["teacher_logprobs"][:, [4, 6]])
+        self.assertAlmostEqual(got["kl"].item(), want.mean(1).mean().item(), places=6)
+        self.assertAlmostEqual(got["ce"].item(), full["ce"].item(), places=6)
+        self.assertNotAlmostEqual(got["kl"].item(), full["kl"].item(), places=3)
+        self.assertAlmostEqual(got["loss"].item(), 0.5 * got["ce"].item() + 0.5 * got["kl"].item(), places=5)
+        # 값이 아닌 위치의 logit을 바꾸면 CE만 바뀐다
+        changed = self.logits.clone()
+        changed[:, 4] = torch.randn(B, V, dtype=torch.float64)
+        other = self.soft(changed, only)
+        self.assertAlmostEqual(other["kl"].item(), got["kl"].item(), places=6)
+        self.assertNotAlmostEqual(other["ce"].item(), got["ce"].item(), places=3)
 
 
 if __name__ == "__main__":

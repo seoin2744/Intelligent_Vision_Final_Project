@@ -1,6 +1,6 @@
 """student LoRA 학습 (TRL SFTTrainer + PEFT). 설정은 configs/training.yaml, 프롬프트는 확정 버전.
 
-    python src/experiments/train.py --condition {hard_kd,soft_kd,gt_sft} [--smoke]
+    python src/experiments/train.py --condition {hard_kd,soft_kd,gt_sft,gt_sft_300,soft_kd_value,gt_sft_random300} [--smoke]
 """
 import argparse
 import json
@@ -22,8 +22,8 @@ from trl import SFTConfig, SFTTrainer
 
 import prompting
 import runtime_config as rc
-from common import ROOT, load_config, read_gt, read_split, resolve
-from losses import IGNORE, kd_loss
+from common import ROOT, image_paths, load_config, read_gt, read_split, resolve
+from losses import IGNORE, kd_loss, value_token_mask
 
 
 def strip_fence(rec, tokenizer):
@@ -39,10 +39,14 @@ def strip_fence(rec, tokenizer):
 
 
 def build_rows(cfg, condition, tokenizer):
-    """행마다 target 토큰과, teacher 조건이면 같은 길이의 상위 k logprob."""
+    """행마다 target 토큰과, teacher 조건이면 같은 길이의 상위 k logprob와 KL을 계산할 위치(kl_keep)."""
+    value_only = cfg["conditions"][condition].get("kl_positions", "all") == "value"
+    value_ids = set()
+    for word in (" true", " false"):
+        (i,) = tokenizer(word, add_special_tokens=False).input_ids
+        value_ids.add(i)
     end = tokenizer.convert_tokens_to_ids("<|im_end|>")
     names = read_split(cfg["train"]["split"])[:cfg["train"]["n"]]
-    images = resolve(load_config("data")["image_copy_dir"])
     base = str(resolve(cfg["teacher_labels"]))
     if cfg["conditions"][condition]["target"] == "gt":
         gt = {r["name"]: r["flags"] for r in read_gt("train")}
@@ -50,7 +54,7 @@ def build_rows(cfg, condition, tokenizer):
         for n in names:
             text = json.dumps({k: gt[n][k] for k in prompting.FLAGS}, indent=2)  # teacher 출력과 같은 형식
             rows.append({"target": tokenizer(text, add_special_tokens=False).input_ids + [end],
-                         "top_ids": [], "top_logprobs": [], "hard_label_only": True})
+                         "top_ids": [], "top_logprobs": [], "kl_keep": [], "hard_label_only": True})
     else:
         final = {r["name"]: r for r in map(json.loads, open(f"{base}.jsonl", encoding="utf-8"))}
         raw = {r["name"]: r for r in map(json.loads, open(f"{base}_raw_logprobs.jsonl", encoding="utf-8"))}
@@ -58,7 +62,7 @@ def build_rows(cfg, condition, tokenizer):
         for n in names:
             if final[n]["hard_label_only"]:
                 ids = tokenizer(final[n]["text"], add_special_tokens=False).input_ids
-                rows.append({"target": ids + [end], "top_ids": [], "top_logprobs": [], "hard_label_only": True})
+                rows.append({"target": ids + [end], "top_ids": [], "top_logprobs": [], "kl_keep": [], "hard_label_only": True})
                 continue
             r = raw[n]
             i, j = strip_fence(r, tokenizer)
@@ -66,9 +70,10 @@ def build_rows(cfg, condition, tokenizer):
             # 코드블록이 없던 출력은 종료 토큰에도 teacher 분포가 있다. 있던 출력은 종료 토큰을 KL에서 제외한다.
             if r["token_ids"][j] == end:
                 j += 1
+            keep = value_token_mask(target, value_ids, len(prompting.FLAGS))[:j - i] if value_only else [True] * (j - i)
             rows.append({"target": target, "top_ids": r["top_ids"][i:j], "top_logprobs": r["top_logprobs"][i:j],
-                         "hard_label_only": False})
-    return [{"name": n, "image": str(images / n), **r} for n, r in zip(names, rows, strict=True)]
+                         "kl_keep": keep, "hard_label_only": False})
+    return [{"name": n, "image": str(x), **r} for n, x, r in zip(names, image_paths(names), rows, strict=True)]
 
 
 class Collator:
@@ -99,11 +104,11 @@ class Collator:
             ids[b, :p], types[b, :p] = e["input_ids"][0], e["mm_token_type_ids"][0]
             ids[b, p:end] = labels[b, p:end] = torch.tensor(r["target"])
             attn[b, :end] = 1
-            for i, (a, lp) in enumerate(zip(r["top_ids"], r["top_logprobs"], strict=True)):
+            for i, (a, lp, use) in enumerate(zip(r["top_ids"], r["top_logprobs"], r["kl_keep"], strict=True)):
                 k = min(len(a), self.top_k)
                 t_ids[b, p + i, :k] = torch.tensor(a[:k])
                 t_lp[b, p + i, :k] = torch.tensor([float("-inf") if x is None else x for x in lp[:k]])
-                kl_mask[b, p + i] = True
+                kl_mask[b, p + i] = use
         return {"input_ids": ids, "attention_mask": attn, "mm_token_type_ids": types, "labels": labels,
                 "pixel_values": torch.cat([e["pixel_values"] for e in enc]),
                 "image_grid_thw": torch.cat([e["image_grid_thw"] for e in enc]),
@@ -169,6 +174,8 @@ def main():
     p.add_argument("--condition", required=True, choices=list(cfg["conditions"]))
     p.add_argument("--smoke", action="store_true", help="8장, 1 step. smoke/<condition>/에 저장")
     a = p.parse_args()
+    cfg["train"]["n"] = cfg["conditions"][a.condition].get("n", cfg["train"]["n"])
+    cfg["train"]["split"] = cfg["conditions"][a.condition].get("split", cfg["train"]["split"])
 
     assert torch.cuda.device_count() == 1, "GPU 하나만 보이게 실행 (CUDA_VISIBLE_DEVICES=0)"
     out_dir = Path(cfg["output_dir"]) / ("smoke" if a.smoke else "") / a.condition

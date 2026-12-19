@@ -18,6 +18,14 @@ def topk_kl(student_logits, teacher_ids, teacher_logprobs):
     return (t.exp() * (t - s)).masked_fill(missing, 0.0).sum(-1)
 
 
+def value_token_mask(target, value_ids, n_values):
+    """target에서 true/false 값 토큰의 위치만 True. 개수가 n_values와 다르면 오류."""
+    mask = [t in value_ids for t in target]
+    if sum(mask) != n_values:
+        raise ValueError(f"값 토큰이 {sum(mask)}개 (기대 {n_values}개)")
+    return mask
+
+
 def _row_mean(values, mask):
     return (values * mask).sum(-1) / mask.sum(-1).clamp(min=1)
 

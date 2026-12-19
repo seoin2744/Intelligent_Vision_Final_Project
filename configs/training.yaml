@@ -26,6 +26,11 @@ conditions:
   hard_kd: {target: teacher, ce_weight: 1.0, kl_weight: 0.0}
   soft_kd: {target: teacher, ce_weight: 0.5, kl_weight: 0.5}   # hard_label_only 행은 CE 1.0, KL 0
   gt_sft: {target: gt, ce_weight: 1.0, kl_weight: 0.0}
+  # 후속 실험 (post-hoc): 위 세 조건의 test 결과를 본 뒤에 추가함 (2026-12-14). 적지 않은 설정은 모두 같음
+  gt_sft_300: {target: gt, ce_weight: 1.0, kl_weight: 0.0, n: 300}   # 같은 목록의 앞 300장
+  soft_kd_value: {target: teacher, ce_weight: 0.5, kl_weight: 0.5, kl_positions: value}   # KL은 true/false 토큰 10곳만, CE는 전체
+  # 후속 실험 2 (docs/followup2.md): gt_sft_300과 같고 이미지만 무작위 300장
+  gt_sft_random300: {target: gt, ce_weight: 1.0, kl_weight: 0.0, n: 300, split: gt_random300}
 
 teacher_labels: outputs/labels/teacher_v3   # .jsonl, _raw_logprobs.jsonl
 output_dir: /mnt/hdd2/seoin/checkpoints     # <condition>/checkpoint-*, epoch마다 저장하고 모두 보관

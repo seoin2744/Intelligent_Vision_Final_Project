@@ -9,6 +9,7 @@
 """
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import sys
@@ -31,6 +32,7 @@ def main():
     p.add_argument("--task", required=True, choices=["student_eval", "teacher_labeling"])
     p.add_argument("--splits", nargs="+", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--prompt", default=prompting.FROZEN, choices=list(prompting.PROMPTS), help="프롬프트 버전 (기본: 확정 버전)")
     p.add_argument("--model", help="학습된 체크포인트 경로")
     p.add_argument("--batch", type=int, default=200)
     p.add_argument("--limit", type=int, help="시험용: 분할마다 앞에서 N장")
@@ -43,7 +45,7 @@ def main():
     lock = open(out / ".lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # 같은 출력 폴더에 두 작업이 동시에 쓰지 못하게 함
 
-    meta = {"prompt_version": prompting.FROZEN, "prompt_sha256": prompting.FROZEN_SHA256,
+    meta = {"prompt_version": a.prompt, "prompt_sha256": hashlib.sha256(prompting.PROMPTS[a.prompt].encode()).hexdigest(),
             "llm_kwargs": rc.llm_kwargs(a.task, a.model), "chat_template_kwargs": rc.CHAT_TEMPLATE_KWARGS,
             "task": rc.CONFIG["tasks"][a.task]}
     if a.gpu_util:
@@ -60,7 +62,7 @@ def main():
         assert not missing, f"이미지 없음: {missing[:3]}"
         raw = out / f"{split}_raw_logprobs.jsonl"
         jobs.append((split, names, raw, load_done(raw)))
-    log(f"시작 pid={os.getpid()} {a.task} 프롬프트 {prompting.FROZEN}, "
+    log(f"시작 pid={os.getpid()} {a.task} 프롬프트 {a.prompt}, "
         + ", ".join(f"{s} {len(d)}/{len(n)}" for s, n, _, d in jobs))
 
     llm = None
@@ -70,7 +72,7 @@ def main():
                 llm = LLM(**meta["llm_kwargs"])
                 schema = prompting.SCHEMA if meta["task"]["structured_outputs"] == "json_schema" else None
                 sampling = SamplingParams(**rc.sampling_kwargs(a.task, schema))
-            done = run_stage(split, llm, sampling, names, raw, a.batch, done, pause.exists)
+            done = run_stage(split, llm, sampling, names, raw, a.batch, done, pause.exists, a.prompt)
             if len(done) < len(names):
                 log(f"일시정지: {split} {len(done)}/{len(names)} 저장됨")
                 sys.exit(PAUSED)

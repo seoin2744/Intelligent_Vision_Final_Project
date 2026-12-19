@@ -63,6 +63,17 @@ LoRA 병합만 따로 할 때:
 - teacher가 코드블록으로 감싼 출력은 종료 토큰 위치에 맞는 teacher 분포가 없어, 그 위치는 KL에서 제외합니다.
 - `hard_label_only=true`인 행은 CE만 씁니다.
 
+후속 실험 (post-hoc, `gt_sft_300`과 `soft_kd_value`를 학습한 뒤 test_rare, test 예측까지 실행):
+
+```bash
+nohup setsid scripts/run_followup.sh >> outputs/train/followup_queue.log 2>&1 < /dev/null &
+```
+
+| 조건 | 본 실험과 다른 점 |
+|---|---|
+| gt_sft_300 | gt_sft와 같지만 학습 목록의 앞 300장만 사용 |
+| soft_kd_value | soft_kd와 같지만 KL을 true/false 값 토큰 10곳에서만 계산 |
+
 ## test_rare, test 예측 (student zero-shot → teacher)
 
 ```bash

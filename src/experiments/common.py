@@ -25,6 +25,13 @@ def read_split(name):
     return (resolve(load_config("data")["splits_dir"]) / f"{name}.txt").read_text().split()
 
 
+def image_paths(names):
+    """data/images/ 복사본이 있으면 그것을, 없으면 원래 위치를 쓴다."""
+    copies = resolve(load_config("data")["image_copy_dir"])
+    original = {r["name"]: r["image"] for s in ("train", "val") for r in read_gt(s)}
+    return [copies / n if (copies / n).is_file() else Path(original[n]) for n in names]
+
+
 def md_table(header, rows):
     lines = [header, ["---"] + ["---:"] * (len(header) - 1), *rows]
     return "\n".join("| " + " | ".join(map(str, r)) + " |" for r in lines)

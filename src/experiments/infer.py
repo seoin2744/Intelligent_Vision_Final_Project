@@ -14,17 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_config as rc  # vllm보다 먼저: 환경변수 적용
 import prompting
-from common import load_config, read_gt, read_split, resolve
+from common import image_paths, read_split, resolve
 
 from PIL import Image
 from vllm import LLM, SamplingParams
-
-
-def image_paths(names):
-    """data/images/ 복사본이 있으면 그것을, 없으면(val) 원래 위치를 쓴다."""
-    copies = resolve(load_config("data")["image_copy_dir"])
-    original = {r["name"]: r["image"] for s in ("train", "val") for r in read_gt(s)}
-    return [copies / n if (copies / n).is_file() else Path(original[n]) for n in names]
 
 
 def generate(llm, sampling, paths, version):

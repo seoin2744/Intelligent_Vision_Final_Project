@@ -42,7 +42,8 @@ def load_done(path):
     return done
 
 
-def run_stage(title, llm, sampling, names, path, batch, done, should_stop=lambda: False):
+def run_stage(title, llm, sampling, names, path, batch, done, should_stop=lambda: False,
+              version=prompting.FROZEN):
     """배치마다 저장한다. should_stop()이 참이 되면 저장을 마친 배치 뒤에서 멈춘다."""
     todo = [n for n in names if n not in done]
     log(f"{title}: 전체 {len(names)}, 완료 {len(names) - len(todo)}, 남음 {len(todo)}")
@@ -50,7 +51,7 @@ def run_stage(title, llm, sampling, names, path, batch, done, should_stop=lambda
     with open(path, "a", encoding="utf-8") as f:
         for i in range(0, len(todo), batch):
             part = todo[i:i + batch]
-            outputs = generate(llm, sampling, image_paths(part), prompting.FROZEN)
+            outputs = generate(llm, sampling, image_paths(part), version)
             for name, o in zip(part, outputs, strict=True):
                 rec, lps = to_record(name, o)
                 f.write(json.dumps({**rec, **(lps or {})}, ensure_ascii=False, separators=(",", ":")) + "\n")
